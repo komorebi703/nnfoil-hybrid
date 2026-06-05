@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Distribution
+build/
+dist/
+*.egg-info/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Generated data — these can grow to hundreds of MB
+data/
+data_processed/
+data/processed/
+
+# Experiment outputs
+out_*/
+run_seed*/
+overfit_*/
+qc_plots/
+hybrid_day*/
+
+# Logs and intermediate reports
+*.log
+batch_report.csv
+combined_status.csv
+rerun_report.csv
+rerun_run.log
+
+# But keep the deterministic sample plan
+!samples_list.csv
+
+# Trained models and reference data are tracked individually
+# (handled by what's actually in the repo, not by gitignore)
+
+# Tex artifacts
+*.aux
+*.bbl
+*.blg
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.out

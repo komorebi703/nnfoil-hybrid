@@ -1,0 +1,27 @@
+name: nnfoil
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.11
+  - pip>=23
+
+  # numerics
+  - numpy>=1.24,<2.0
+  - scipy>=1.10
+  - matplotlib>=3.7
+
+  # deep learning (CUDA 12.x toolchain; for cu128 use pip wheels instead)
+  - pytorch::pytorch>=2.8.0
+  - pytorch::pytorch-cuda=12.4
+
+  # VTU reader for SU2 outputs
+  - conda-forge::vtk>=9.2
+
+  - tqdm
+  - pip:
+    - --extra-index-url https://download.pytorch.org/whl/cu128
+    # SU2 is not on conda-forge — install separately, see README.

@@ -1,0 +1,22 @@
+# NNFoil-Hybrid pinned dependencies
+# Tested on Python 3.10–3.12, CUDA 13.0, NVIDIA RTX 5090.
+
+# Core scientific computing
+numpy>=1.24,<2.0
+scipy>=1.10
+matplotlib>=3.7
+
+# Deep learning
+torch>=2.8.0
+# Install instructions for CUDA wheels:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+
+# SU2 post-processing (VTU reading)
+vtk>=9.2
+
+# Convenience
+tqdm>=4.65
+
+# Not directly required at runtime but commonly useful for analysis:
+# pandas>=2.0
+# jupyterlab
