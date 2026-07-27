@@ -1,0 +1,47 @@
+{
+  "schema": "nnfoil-hybrid.revision-summary.v1",
+  "manuscript_id": "CAFD2600733",
+  "status": "frozen",
+  "scope": "Compact numerical evidence for the revised manuscript. Values are discrepancies from the selected discrete reference, not experimental or physical-truth errors.",
+  "matched_in_house_control": {
+    "training_seeds": [42, 123, 2024],
+    "reference_cases": 4,
+    "seed_case_combinations": 12,
+    "improved_combinations": 12,
+    "nn_only_rmse_mean": 0.0024183958303183317,
+    "refined_rmse_mean_at_k10000": 0.000421862185855086,
+    "aggregate_reduction_percent": 82.5561150674182
+  },
+  "original_label_ood_control": {
+    "training_seeds": [42, 123, 2024],
+    "ood_cases": 10,
+    "seed_case_combinations": 30,
+    "combinations_with_beneficial_posthoc_checkpoint": 30,
+    "posthoc_best_aggregate_reduction_percent": 59.86545202698679,
+    "posthoc_best_reduction_seed_sample_sd_percent": 0.4935563910815661,
+    "k2000_improved_combinations": 26,
+    "best_k_distribution": {
+      "50": 4,
+      "200": 2,
+      "500": 1,
+      "1000": 3,
+      "2000": 20
+    }
+  },
+  "paired_grid_acceptance": {
+    "passed_tasks": 7,
+    "total_tasks": 8,
+    "grid_convergence_claim_allowed": false
+  },
+  "reference_free_stopping": {
+    "case_count": 10,
+    "validated_online_optimum_detector": false,
+    "deployment_contract": "Iteration budgets are calibrated offline and frozen; input-space distance is qualitative risk guidance only."
+  },
+  "provenance_boundaries": [
+    "The original archived SU2 labels are recorded as version 7.5 in the revised manuscript.",
+    "Revision-only SU2 controls used the reproducible version 8.5.0 environment and are not pooled as version-identical runs.",
+    "Post-hoc best K uses reference fields and is diagnostic rather than an online stopping rule.",
+    "The paired fine-grid study passed 7 of 8 tasks and does not support a grid-independent conclusion."
+  ]
+}

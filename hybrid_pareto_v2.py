@@ -180,30 +180,37 @@ def run_case_pareto_v2(case_id: str, ds_dict: dict, model, geom,
                     use_muscl=args.use_muscl,
                     log_every=n_steps, verbose=False, check_physical=True,
                 )
-                if hist.get('reason', '').startswith('non-physical'):
-                    print(f"  [NN K={K_target}] non-physical at step {len(hist['R_norm'])}, stopping")
+                if (hist.get('reason', '').startswith('non-physical')
+                        or hist.get('reason', '').startswith('NaN')):
+                    print(f"  [NN K={K_target}] {hist['reason']}, stopping")
                     break
                 elapsed = time.time() - t0
                 cum_time += elapsed
                 steps_done = K_target
                 m = compute_metrics_vs_truth(W_current, truth_nn, truth_mach,
                                               truth_cp, M_inf)
+                seg_floor = hist.get('floor_pct', [])
+                seg_max_floor = max(seg_floor) if seg_floor else 0.0
+                seg_iters_triggered = sum(1 for value in seg_floor if value > 0)
                 result['nn_init'].append({
                     'K': K_target,
                     'rmse_total': m['rmse_total'],
                     'cp_wall_rmse': m['cp_wall_rmse'],
                     'mach_rmse': m['mach_rmse'],
                     'wall_time_s': cum_time,
+                    'floor_max_pct_segment': seg_max_floor,
+                    'floor_iters_triggered_segment': seg_iters_triggered,
                 })
                 print(f"  [NN  K={K_target:5d}] +{n_steps:4d} steps in {elapsed:5.1f}s | "
-                      f"RMSE={m['rmse_total']:.4e}, Cp_wall={m['cp_wall_rmse']:.4e}")
+                      f"RMSE={m['rmse_total']:.4e}, Cp_wall={m['cp_wall_rmse']:.4e}, "
+                      f"floor_max={seg_max_floor:.3f}%")
             except Exception as e:
                 print(f"  [NN K={K_target}] FAILED: {e}")
                 break
 
     # ---- Freestream init ----
     # freestream 二阶通常发散，需要两阶段或纯一阶
-    if len(K_sorted) > 0:
+    if len(K_sorted) > 0 and not args.skip_freestream:
         W_fs = make_freestream_init(geom, Ma=M_inf, alpha_deg=alpha_deg)
         steps_done = 0
         cum_time = 0
@@ -256,23 +263,32 @@ def run_case_pareto_v2(case_id: str, ds_dict: dict, model, geom,
                         log_every=n_steps, verbose=False, check_physical=True,
                     )
 
-                if hist_fs.get('reason', '').startswith('non-physical'):
-                    print(f"  [FS K={K_target}] non-physical, stopping")
+                if (hist_fs.get('reason', '').startswith('non-physical')
+                        or hist_fs.get('reason', '').startswith('NaN')):
+                    print(f"  [FS K={K_target}] {hist_fs['reason']}, stopping")
                     break
                 elapsed = time.time() - t0
                 cum_time += elapsed
                 steps_done = K_target
                 m_fs = compute_metrics_vs_truth(W_fs, truth_nn, truth_mach,
                                                  truth_cp, M_inf)
+                seg_floor_fs = hist_fs.get('floor_pct', [])
+                seg_max_floor_fs = max(seg_floor_fs) if seg_floor_fs else 0.0
+                seg_iters_triggered_fs = sum(
+                    1 for value in seg_floor_fs if value > 0
+                )
                 result['freestream_init'].append({
                     'K': K_target,
                     'rmse_total': m_fs['rmse_total'],
                     'cp_wall_rmse': m_fs['cp_wall_rmse'],
                     'mach_rmse': m_fs['mach_rmse'],
                     'wall_time_s': cum_time,
+                    'floor_max_pct_segment': seg_max_floor_fs,
+                    'floor_iters_triggered_segment': seg_iters_triggered_fs,
                 })
                 print(f"  [FS  K={K_target:5d}] +{n_steps:4d} steps in {elapsed:5.1f}s | "
-                      f"RMSE={m_fs['rmse_total']:.4e}, Cp_wall={m_fs['cp_wall_rmse']:.4e}")
+                      f"RMSE={m_fs['rmse_total']:.4e}, Cp_wall={m_fs['cp_wall_rmse']:.4e}, "
+                      f"floor_max={seg_max_floor_fs:.3f}%")
             except Exception as e:
                 print(f"  [FS K={K_target}] FAILED: {e}")
                 break
@@ -346,6 +362,8 @@ def main():
                         help='freestream 用两阶段（先一阶 warmup 再二阶）')
     parser.add_argument('--warmup_iter', type=int, default=500,
                         help='两阶段时的一阶 warmup 步数')
+    parser.add_argument('--skip_freestream', action='store_true', default=False,
+                        help='只跑NN-init精修；用于多种子重复时避免重复确定性的FS基线')
     parser.add_argument('--output', type=str, default='./hybrid_day3')
     parser.add_argument('--device', type=str,
                         default='cuda' if torch.cuda.is_available() else 'cpu')
@@ -356,7 +374,8 @@ def main():
 
     print("=" * 70)
     print(f"Week 2 Day 3: 二阶 Pareto / 两阶段")
-    print(f"  use_muscl: {args.use_muscl}, two_stage: {args.two_stage}, CFL: {args.CFL}")
+    print(f"  use_muscl: {args.use_muscl}, two_stage: {args.two_stage}, "
+          f"CFL: {args.CFL}, skip_freestream: {args.skip_freestream}")
     print(f"  Output: {out_dir}")
     print("=" * 70)
 

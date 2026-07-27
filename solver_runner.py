@@ -28,6 +28,8 @@ RK4 + local dt:
 import os
 import sys
 import time
+import csv
+import json
 import numpy as np
 import torch
 
@@ -38,6 +40,95 @@ from solver_core import (
     primitive_to_conservative,
     conservative_to_primitive,
 )
+
+
+def apply_positivity_floors(W, floor=1e-6):
+    """Clamp primitive density and pressure and report pre-clamp diagnostics."""
+    rho = W[..., 0]
+    p = W[..., 3]
+    diagnostics = {
+        'rho_min_pre_floor': rho.min().item(),
+        'p_min_pre_floor': p.min().item(),
+        'rho_floor_activations': int((rho < floor).sum().item()),
+        'p_floor_activations': int((p < floor).sum().item()),
+        'nonfinite_values': int((~torch.isfinite(W)).sum().item()),
+    }
+    if diagnostics['rho_floor_activations'] or diagnostics['p_floor_activations']:
+        W = W.clone()
+        W[..., 0].clamp_(min=floor)
+        W[..., 3].clamp_(min=floor)
+    return W, diagnostics
+
+
+def wall_pressure_force_coefficients(W, geom, Ma, alpha_deg, gamma=1.4):
+    """Pressure-only force coefficients from wall-adjacent cell pressures."""
+    p_inf = 1.0 / (gamma * Ma * Ma)
+    cp_segment = (W[:, 0, 3] - p_inf) / 0.5
+
+    if 'x_node' in geom and 'y_node' in geom:
+        x_node = geom['x_node'][:, 0]
+        y_node = geom['y_node'][:, 0]
+        if x_node.shape[0] == cp_segment.shape[0] + 1:
+            x0, x1 = x_node[:-1], x_node[1:]
+            y0, y1 = y_node[:-1], y_node[1:]
+        else:
+            x0, x1 = x_node, torch.roll(x_node, shifts=-1, dims=0)
+            y0, y1 = y_node, torch.roll(y_node, shifts=-1, dims=0)
+
+        signed_area = 0.5 * torch.sum(x0 * y1 - x1 * y0)
+        orientation = 1.0 if signed_area.item() > 0.0 else -1.0
+        nx_ds = orientation * (y1 - y0)
+        ny_ds = -orientation * (x1 - x0)
+        cfx = -torch.sum(cp_segment * nx_ds)
+        cfy = -torch.sum(cp_segment * ny_ds)
+    else:
+        # The solver's south-edge normal points out of the fluid and into the
+        # body, so +Cp*n_fluid is the pressure force on the body.
+        wall_length = geom['L'][:, 0, 0]
+        cfx = torch.sum(cp_segment * geom['nx'][:, 0, 0] * wall_length)
+        cfy = torch.sum(cp_segment * geom['ny'][:, 0, 0] * wall_length)
+    alpha = alpha_deg * np.pi / 180.0
+    cd = cfx * np.cos(alpha) + cfy * np.sin(alpha)
+    cl = -cfx * np.sin(alpha) + cfy * np.cos(alpha)
+    return cl.item(), cd.item()
+
+
+def save_solver_history(history, output_prefix):
+    """Save a complete history as JSON plus a row-oriented CSV."""
+    prefix = os.fspath(output_prefix)
+    parent = os.path.dirname(os.path.abspath(prefix))
+    os.makedirs(parent, exist_ok=True)
+    json_path = prefix + '.json'
+    csv_path = prefix + '.csv'
+    with open(json_path, 'w', encoding='utf-8') as stream:
+        json.dump(history, stream, indent=2, sort_keys=True)
+
+    series_keys = [
+        'iter',
+        'R_norm',
+        'R_max',
+        'rho_min',
+        'p_min',
+        'rho_min_rk_pre_floor',
+        'p_min_rk_pre_floor',
+        'rho_floor_activations',
+        'p_floor_activations',
+        'nonfinite_values',
+        'CL',
+        'CD',
+        'wall_time',
+    ]
+    lengths = {key: len(history[key]) for key in series_keys}
+    if len(set(lengths.values())) != 1:
+        raise ValueError(f'inconsistent solver-history series lengths: {lengths}')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=series_keys)
+        writer.writeheader()
+        for row_index in range(lengths['iter']):
+            writer.writerow(
+                {key: history[key][row_index] for key in series_keys}
+            )
+    return {'json': json_path, 'csv': csv_path}
 
 
 # ============================================================================
@@ -53,6 +144,8 @@ def run_solver(W_init, geom,
                limiter_fn=None,
                log_every=100,
                check_physical=True,
+               positivity_floor=1e-6,
+               apply_floors=True,
                verbose=True):
     """
     运行 RK4 时间推进 FV 求解器到稳态。
@@ -82,6 +175,10 @@ def run_solver(W_init, geom,
     A_expand = A[..., None]   # (Mc, Nc, 1)
     
     W = W_init.clone()
+    W_initial_raw = W
+    W, initial_floor_diag = apply_positivity_floors(W, positivity_floor)
+    if not apply_floors:
+        W = W_initial_raw
     
     history = {
         'iter':      [],
@@ -89,7 +186,17 @@ def run_solver(W_init, geom,
         'R_max':     [],
         'rho_min':   [],
         'p_min':     [],
+        'rho_min_rk_pre_floor': [],
+        'p_min_rk_pre_floor': [],
+        'rho_floor_activations': [],
+        'p_floor_activations': [],
+        'nonfinite_values': [],
+        'CL':         [],
+        'CD':         [],
         'wall_time': [],
+        'positivity_floor': float(positivity_floor),
+        'apply_floors': bool(apply_floors),
+        'initial_floor_diagnostics': initial_floor_diag,
     }
     
     t_start = time.time()
@@ -124,6 +231,10 @@ def run_solver(W_init, geom,
                                   limiter_fn=limiter_fn)
         U1 = U + 0.5 * dt_expand * R1 / A_expand
         W1 = conservative_to_primitive(U1, gamma=gamma)
+        W1_raw = W1
+        W1, floor_diag_1 = apply_positivity_floors(W1, positivity_floor)
+        if not apply_floors:
+            W1 = W1_raw
         
         # k2
         R2, _ = compute_residual(W1, geom, Ma=Ma, alpha_deg=alpha_deg,
@@ -131,6 +242,10 @@ def run_solver(W_init, geom,
                                   limiter_fn=limiter_fn)
         U2 = U + 0.5 * dt_expand * R2 / A_expand
         W2 = conservative_to_primitive(U2, gamma=gamma)
+        W2_raw = W2
+        W2, floor_diag_2 = apply_positivity_floors(W2, positivity_floor)
+        if not apply_floors:
+            W2 = W2_raw
         
         # k3
         R3, _ = compute_residual(W2, geom, Ma=Ma, alpha_deg=alpha_deg,
@@ -138,6 +253,10 @@ def run_solver(W_init, geom,
                                   limiter_fn=limiter_fn)
         U3 = U + dt_expand * R3 / A_expand
         W3 = conservative_to_primitive(U3, gamma=gamma)
+        W3_raw = W3
+        W3, floor_diag_3 = apply_positivity_floors(W3, positivity_floor)
+        if not apply_floors:
+            W3 = W3_raw
         
         # k4
         R4, _ = compute_residual(W3, geom, Ma=Ma, alpha_deg=alpha_deg,
@@ -148,17 +267,48 @@ def run_solver(W_init, geom,
         R_avg = (R1 + 2*R2 + 2*R3 + R4) / 6.0
         U_new = U + dt_expand * R_avg / A_expand
         W_new = conservative_to_primitive(U_new, gamma=gamma)
+        W_new_raw = W_new
+        W_new, floor_diag_4 = apply_positivity_floors(W_new, positivity_floor)
+        if not apply_floors:
+            W_new = W_new_raw
+
+        floor_diags = (floor_diag_1, floor_diag_2, floor_diag_3, floor_diag_4)
+        rho_min_rk_pre_floor = min(
+            diag['rho_min_pre_floor'] for diag in floor_diags
+        )
+        p_min_rk_pre_floor = min(
+            diag['p_min_pre_floor'] for diag in floor_diags
+        )
+        rho_floor_activations = sum(
+            diag['rho_floor_activations'] for diag in floor_diags
+        )
+        p_floor_activations = sum(
+            diag['p_floor_activations'] for diag in floor_diags
+        )
+        nonfinite_values = sum(diag['nonfinite_values'] for diag in floor_diags)
         
         # ---- 健壮性检查 ----
         rho_min = W_new[..., 0].min().item()
         p_min   = W_new[..., 3].min().item()
         
         if check_physical:
-            if rho_min < 1e-6 or p_min < 1e-6 or torch.isnan(W_new).any().item():
-                reason = f"non-physical at iter {it}: rho_min={rho_min:.4e}, p_min={p_min:.4e}"
+            floor_violation_without_clamp = (
+                not apply_floors
+                and (
+                    rho_min_rk_pre_floor < positivity_floor
+                    or p_min_rk_pre_floor < positivity_floor
+                )
+            )
+            if nonfinite_values > 0 or floor_violation_without_clamp:
+                reason = (
+                    f"non-physical at iter {it}: "
+                    f"rho_min_pre={rho_min_rk_pre_floor:.4e}, "
+                    f"p_min_pre={p_min_rk_pre_floor:.4e}, "
+                    f"nonfinite={nonfinite_values}"
+                )
                 if verbose:
                     print(f"  [STOP] {reason}")
-                # 不更新 W，保留上一步的有效值
+                # Keep the last accepted state by rejecting this RK step.
                 break
         
         W = W_new
@@ -166,6 +316,9 @@ def run_solver(W_init, geom,
         # ---- 残差范数 ----
         R_norm = torch.sqrt(((R_avg / A_expand) ** 2).mean()).item()
         R_max  = R_avg.abs().max().item()
+        cl, cd = wall_pressure_force_coefficients(
+            W, geom, Ma=Ma, alpha_deg=alpha_deg, gamma=gamma
+        )
         
         # 记录
         history['iter'].append(it)
@@ -173,13 +326,23 @@ def run_solver(W_init, geom,
         history['R_max'].append(R_max)
         history['rho_min'].append(rho_min)
         history['p_min'].append(p_min)
+        history['rho_min_rk_pre_floor'].append(rho_min_rk_pre_floor)
+        history['p_min_rk_pre_floor'].append(p_min_rk_pre_floor)
+        history['rho_floor_activations'].append(rho_floor_activations)
+        history['p_floor_activations'].append(p_floor_activations)
+        history['nonfinite_values'].append(nonfinite_values)
+        history['CL'].append(cl)
+        history['CD'].append(cd)
         history['wall_time'].append(time.time() - t_start)
         
         # 打印
         if verbose and (it % log_every == 0 or it == max_iter - 1):
             elapsed = time.time() - t_start
             print(f"  iter {it:>6d}  R_norm={R_norm:.4e}  R_max={R_max:.4e}  "
-                  f"rho_min={rho_min:.3f}  p_min={p_min:.3f}  t={elapsed:.1f}s")
+                  f"CL={cl:+.5f}  CD={cd:+.5f}  "
+                  f"rho_min={rho_min:.3f}  p_min={p_min:.3f}  "
+                  f"floor_hits={rho_floor_activations + p_floor_activations}  "
+                  f"t={elapsed:.1f}s")
         
         # 收敛检查
         if R_norm < tol:
@@ -196,6 +359,28 @@ def run_solver(W_init, geom,
                 print(f"  [STOP] {reason}")
             break
     
+    history['total_rho_floor_activations'] = (
+        initial_floor_diag['rho_floor_activations']
+        + sum(history['rho_floor_activations'])
+    )
+    history['total_p_floor_activations'] = (
+        initial_floor_diag['p_floor_activations']
+        + sum(history['p_floor_activations'])
+    )
+    history['total_nonfinite_values'] = (
+        initial_floor_diag['nonfinite_values']
+        + sum(history['nonfinite_values'])
+    )
+    history['min_rho_pre_floor'] = min(
+        [initial_floor_diag['rho_min_pre_floor']]
+        + history['rho_min_rk_pre_floor']
+    )
+    history['min_p_pre_floor'] = min(
+        [initial_floor_diag['p_min_pre_floor']]
+        + history['p_min_rk_pre_floor']
+    )
+    history['final_CL'] = history['CL'][-1] if history['CL'] else float('nan')
+    history['final_CD'] = history['CD'][-1] if history['CD'] else float('nan')
     history['converged'] = converged
     history['reason']    = reason
     history['final_R_norm'] = R_norm if 'R_norm' in dir() else float('inf')

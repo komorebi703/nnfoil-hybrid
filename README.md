@@ -1,357 +1,287 @@
 # NNFoil-Hybrid
 
-Supervised neural surrogate + HLLC-MUSCL finite-volume hybrid solver for
+Supervised neural surrogate plus HLLC–MUSCL finite-volume refinement for
 inviscid transonic flow around the NACA 0012 airfoil.
 
-This is the companion code for the paper:
+This repository accompanies:
 
+> Yanbing Liu, Liping Chen, Jianwan Ding, and Duansen Shangguan,
 > *Targeted Out-of-Distribution Recovery in Transonic Airfoil Surrogates via
-> Neural-Initialized Finite-Volume Refinement*, submitted to *Computers &
-> Fluids*, 2026.
+> Neural-Initialized Finite-Volume Refinement*, revised for
+> *Computers & Fluids* (manuscript CAFD2600733), 2026.
 
-The pipeline pairs a five-layer MLP with Fourier feature embedding
-(≈100 k parameters, architecture-matched to the PINN baseline of
-Wassing et al. 2025) with an in-house cell-centered second-order
-finite-volume Euler solver (HLLC Riemann solver, MUSCL with van Albada
-limiter, four-stage explicit RK with local time stepping). The
-surrogate provides an initial guess; the FV solver optionally refines it.
+The immutable audited revision snapshot is tagged
+`cafd2600733-revision-1`.
 
-The headline finding is that this refinement is **not monotonically
-beneficial**: on out-of-distribution high-Mach strong-shock cases it
-reduces SU2-relative error by 1.5×–3.4×, but in-distribution it can
-slightly *increase* error against the SU2 training reference, because
-the in-house solver (HLLC / van Albada / explicit RK4) converges to a
-different discrete fixed point than SU2 (Roe / Venkatakrishnan /
-implicit Euler). The paper characterises this regime of usefulness and
-proposes a reference-free deployment heuristic; this repository
-reproduces all of that.
+## What the revised evidence supports
 
----
+The refinement direction depends on whether the surrogate labels and the
+inference-time solver share a discrete fixed point.
 
-## Repository layout
+- In the matched in-house-label/in-house-refinement control, all 12
+  seed–case combinations improve and the mean reference-case RMSE falls by
+  82.56% at `K=10000`.
+- Across three seeds and ten original-label OOD cases, all 30 seed–case
+  combinations have a beneficial post-hoc checkpoint. The mean best
+  reduction is 59.86% ± 0.52%, but the fixed `K=2000` budget improves only
+  26/30 combinations.
+- Residual, force, positivity, and non-finite-value monitors are useful
+  admissibility checks, but they do not identify the SU2-relative optimum.
+  Operational iteration budgets must therefore be calibrated offline and
+  frozen.
+- A paired coarse/fine-grid audit passed 7 of 8 solver tasks. The repository
+  and paper deliberately make no grid-convergence or grid-independence claim.
 
-```
+All errors above are relative to a selected discrete reference. They are not
+experimental-error estimates or rankings of physical truth. Compact frozen
+values and their inference boundaries are recorded in
+[`paper_data/revision_summary.json`](paper_data/revision_summary.json).
+
+## Repository contents
+
+```text
 nnfoil-hybrid/
-├── README.md                       this file
-├── LICENSE                         MIT
-├── requirements.txt                pinned Python deps
-├── environment.yml                 conda alternative
-├── .gitignore
+├── README.md
+├── REPRODUCIBILITY.md
+├── LICENSE
+├── requirements.txt
+├── environment.yml
+├── verify_install.py
 │
-├── model.py                        NN architecture (ParametricFlowNet)
-├── dataset.py                      PyTorch Dataset for the 134-case data
-├── losses.py                       training losses
-├── visualize.py                    plotting helpers
-├── solver_core.py                  FV core operators (residual, dt, RK step)
-├── solver_runner.py                explicit RK4 + local-dt main loop
-│
-├── generate_lhs_samples.py         build samples_list.csv (LHS plan)
-├── run_su2_batch.py                parallel SU2 batch runner
-├── rerun_failed.py                 retry helper for failed SU2 cases
-├── postprocess_su2.py              SU2 VTU → PyTorch .pt (KDTree-aligned)
-│
-├── train_main.py                   main training entry point
-├── train_overfit.py                single-case sanity check
-├── train_multiseed.py              N-seed training wrapper (paper Task 1)
-│
-├── hybrid_runner.py                NN-init + FV solver hybrid core
-├── hybrid_pareto_v2.py             K-sweep Pareto scan
-├── hybrid_pareto_batch.py          batched Pareto scan over many cases
-├── hybrid_compare_plots.py         paper Figure 8 generator
-│
-├── eval_multiseed.py               multi-seed evaluation (paper Task 1)
-├── solver_validation_4cases.py     4-case FS-init verification (paper Task 2)
-├── discretization_sensitivity.py   limiter/order decomposition (paper Task 3)
-│
-├── samples_list.csv                deterministic 134-case sample plan
-├── su2_template.cfg                SU2 config template (Roe, Venkatakrishnan,
-│                                   MUSCL, implicit Euler, Cauchy stopping)
-│
-├── mesh/
-│   ├── NACA0012_su2.su2            SU2 mesh
-│   └── NACA0012_400_200.x          PLOT3D mesh
+├── model.py, dataset.py, losses.py, visualize.py
+├── solver_core.py, solver_runner.py
+├── hybrid_runner.py
+├── hybrid_pareto_v2.py, hybrid_pareto_batch.py
+├── train_main.py, train_multiseed.py, train_overfit.py
+├── generate_lhs_samples.py, run_su2_batch.py, postprocess_su2.py
 │
 ├── vendor/
-│   └── v5_solver.py                v5 FV kernel (HLLC, geometry, limiter)
-│
-├── checkpoints/
-│   └── run_seed42/
-│       ├── best_model.pt           pretrained model (seed 42)
-│       ├── final_model.pt
-│       ├── config.json
-│       ├── eval_summary.json
-│       └── training_curves.png
-│
-└── paper_data/
-    ├── wassing_pareto.json         in-distribution Pareto data (Section 4.4)
-    └── ood_pareto.json             OOD Pareto data (Section 4.5)
+│   ├── v5_solver.py                 dependency-free HLLC/geometry/limiter
+│   └── README.md
+├── mesh/
+│   ├── NACA0012_400_200.x           400 × 200 PLOT3D node grid
+│   └── NACA0012_su2.su2             matching 80,000-node SU2 mesh
+├── checkpoints/run_seed42/
+│   ├── best_model.pt
+│   ├── config.json
+│   ├── eval_summary.json
+│   └── training_curves.png
+├── paper_data/
+│   ├── wassing_pareto.json
+│   ├── ood_pareto.json
+│   └── revision_summary.json
+└── revision_tools/                  scripts used for revision controls/audits
 ```
 
----
-
-## External dependencies
-
-All files needed at runtime are bundled with this repository. The two
-files below are loaded via configurable paths so that you can override
-them through environment variables if you maintain them in a shared
-location:
-
-- **`vendor/v5_solver.py`** — provides the HLLC Riemann solver, cell
-  geometry, and van Albada limiter to `solver_core.py`. Override with
-  `NNFOIL_V5_PATH=/path/to/directory/containing/v5_solver.py`. See
-  `vendor/README.md` for the required function signatures if you want
-  to swap in an alternative implementation.
-- **`mesh/NACA0012_400_200.x`** — the PLOT3D-format structured mesh
-  used by the PyTorch finite-volume solver. Override with
-  `NNFOIL_MESH_X=/absolute/path/to/NACA0012_400_200.x`. The matching
-  SU2-format mesh `mesh/NACA0012_su2.su2` is used by `run_su2_batch.py`
-  during data generation.
-
-To verify the install:
-
-```bash
-python solver_runner.py
-```
-
-This loads the PLOT3D mesh, runs 100 RK4 steps from a freestream field
-at Mach 0.7, α = 4°, and prints the residual history. If this prints
-non-trivial residuals, all dependencies are wired correctly.
-
----
+The earlier public snapshot claimed that several of these directories were
+bundled even though they were absent. The CAFD2600733 revision package adds
+the mesh, dependency-free solver kernel, seed-42 checkpoint, compact result
+files, verification entry point, and revision scripts.
 
 ## Installation
 
-Tested on Python 3.10–3.12, PyTorch 2.8.0+cu128, NVIDIA RTX 5090 with
-CUDA 13.0. CPU mode works for inference but is impractical for training.
+Python 3.10–3.12 is supported. The audited revision environment used
+PyTorch 2.8.0+cu128 on an NVIDIA RTX 5090 with CUDA 13.0. CPU execution is
+supported for the installation check and inference diagnostics, but training
+and full refinement scans are intended for a CUDA device.
 
 ```bash
-# Option 1: pip
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+python -m venv .venv
 
-# Option 2: conda
-conda env create -f environment.yml
-conda activate nnfoil
+# Linux/macOS
+source .venv/bin/activate
+
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-SU2 is required only for data generation (Stage 1 below); the trained
-model and the FV solver run independently of it. We tested with
-SU2 8.0.1 built with MPI. Install per the
-[SU2 documentation](https://su2code.github.io/).
+SU2 is required only to regenerate reference fields or repeat the SU2
+controls. The original 134 archived label fields are recorded in the revised
+manuscript as SU2 7.5 outputs. Revision-only controls were run in a separate
+SU2 8.5.0 environment and are not pooled as version-identical runs.
 
----
+## Verify the package
 
-## Reproducing the paper
+Packaging and syntax checks do not require PyTorch:
 
-The full pipeline has four stages. Each stage can be skipped if you
-download the corresponding artifact from the data release.
+```bash
+python verify_install.py --static-only
+```
 
-### Stage 0 — verify the install
+After installing the dependencies, run the one-step CPU runtime check:
+
+```bash
+python verify_install.py
+```
+
+The runtime check loads the public PLOT3D mesh, constructs all 400 × 199
+finite-volume cells with the bundled kernel, advances one first-order RK step,
+and verifies finite state, positive density/pressure, and recorded residual
+history. The full convergence driver remains available as:
 
 ```bash
 python solver_runner.py
 ```
 
-This runs a self-test that loads the PLOT3D mesh, executes 100 RK4
-steps from a freestream field at (M, α) = (0.70, 4°), and prints the
-residual history. If it terminates normally with a falling residual,
-all bundled dependencies are wired correctly.
+That command is a complete first-order warm-up followed by second-order
+MUSCL refinement; it is not the short installation check.
 
-### Stage 1 — data generation (≈8 h on 32 cores, can be skipped)
+## Reproduce the main pipeline
+
+### 1. Generate the deterministic operating-condition plan
 
 ```bash
-# Generate the (M, α) sample plan
 python generate_lhs_samples.py --output samples_list.csv --seed 42
-
-# Run SU2 on all 134 cases (32-way parallel)
-python run_su2_batch.py \
-    --samples samples_list.csv \
-    --mesh mesh/NACA0012_su2.su2 \
-    --template su2_template.cfg \
-    --data_root ./data \
-    --max_workers 32 \
-    --timeout 600
-
-# Retry any that failed
-python rerun_failed.py --report batch_report.csv
-
-# Align SU2 VTU output onto the PLOT3D node ordering (KDTree match)
-python postprocess_su2.py \
-    --data_root ./data \
-    --output ./data/processed \
-    --xfile mesh/NACA0012_400_200.x \
-    --reference_case wassing_a
 ```
 
-The result is `data/processed/` containing 134 `.pt` files
-(one per case), a `grid_info.pt`, and a `meta.json` with the
-data-split assignments.
-
-### Stage 2 — training (≈12 min per seed on RTX 5090, can be skipped)
-
-A pretrained seed-42 checkpoint is included under
-`checkpoints/run_seed42/best_model.pt`. To retrain from scratch:
+### 2. Generate and align SU2 fields
 
 ```bash
-# Single seed (matches the seed-42 anchor of the paper)
-python train_main.py \
-    --processed_root ./data/processed \
-    --output ./checkpoints/run_seed42 \
-    --adam_iter 10000 --lbfgs_iter 300 \
-    --seed 42
+python run_su2_batch.py \
+  --samples samples_list.csv \
+  --mesh mesh/NACA0012_su2.su2 \
+  --template su2_template.cfg \
+  --data_root ./data \
+  --max_workers 32 \
+  --timeout 600
 
-# Three seeds for the multi-seed analysis (paper Section 5.3 / Task 1)
+python postprocess_su2.py \
+  --data_root ./data \
+  --output ./data/processed \
+  --xfile mesh/NACA0012_400_200.x \
+  --reference_case wassing_a
+```
+
+The resulting `data/processed/` contains 134 field files plus `grid_info.pt`
+and `meta.json`. This full binary field archive is intentionally excluded
+from Git because it is approximately 250 MB; see
+[`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) for the included/excluded artifact
+contract.
+
+### 3. Train the surrogate
+
+```bash
+python train_main.py \
+  --processed_root ./data/processed \
+  --output ./checkpoints/run_seed42 \
+  --adam_iter 10000 \
+  --lbfgs_iter 300 \
+  --seed 42
+
 python train_multiseed.py --seeds 42 123 2024
 ```
 
-Pre-flight sanity check — one-case overfit should reach RMSE < 1e-3
-in under 5 000 iterations:
+The bundled `checkpoints/run_seed42/best_model.pt` is the seed-42 anchor used
+for the per-case figures. The multi-seed conclusions use seeds 42, 123, and
+2024.
+
+### 4. Run hybrid refinement
 
 ```bash
-python train_overfit.py --case_id wassing_a --max_iter 5000
-```
-
-### Stage 3 — hybrid inference and Pareto scans
-
-```bash
-# Single case, K-sweep
 python hybrid_pareto_v2.py \
-    --case_ids wassing_a \
-    --K_steps 0 50 100 200 500 1000 2000 \
-    --nn_ckpt checkpoints/run_seed42/best_model.pt \
-    --output ./out_hybrid_v2
+  --case_ids wassing_a \
+  --K_steps 0 50 100 200 500 1000 2000 5000 10000 \
+  --nn_ckpt checkpoints/run_seed42/best_model.pt \
+  --output ./out_hybrid_v2
 
-# All four in-distribution + ten OOD cases (paper Figures 5–7)
 python hybrid_pareto_batch.py \
-    --processed_root ./data/processed \
-    --nn_ckpt checkpoints/run_seed42/best_model.pt \
-    --output ./out_hybrid_batch
-
-# Paper Figure 8 — triple-panel prediction comparisons
-python hybrid_compare_plots.py \
-    --cases wassing_a wassing_d ood_highM_2 ood_highM_3 \
-    --K 1000 --use_muscl \
-    --nn_ckpt checkpoints/run_seed42/best_model.pt \
-    --output ./out_compare
+  --processed_root ./data/processed \
+  --nn_ckpt checkpoints/run_seed42/best_model.pt \
+  --output ./out_hybrid_batch
 ```
 
-### Stage 4 — paper revisions (the three Task scripts)
+The `revision_tools/` directory contains the matched-solver training and
+Pareto controls, multi-seed OOD refinement, training-budget ablation,
+grid/solver acceptance study, SU2 restart controls, timing audits,
+engineering-metric evaluation, reference-free stopping audit, and final
+figure/table generators. Their frozen scientific outputs are summarized in
+`paper_data/revision_summary.json`; large intermediate histories are not
+silently treated as public repository inputs.
 
-Each script is self-contained and reproduces one of the three revision
-experiments referenced in the paper.
+## Hardware-specific timing
 
-```bash
-# Task 1 — multi-seed evaluation (Section 5.3, Table 2 spread column)
-python eval_multiseed.py --include_original \
-    --processed_root ./data/processed
+The following values are wall-clock measurements from the audited revision
+environment:
 
-# Task 2 — extended FS-init verification across (a)/(b)/(c)/(d)
-python solver_validation_4cases.py \
-    --processed_root ./data/processed \
-    --xfile mesh/NACA0012_400_200.x \
-    --nn_ckpt checkpoints/run_seed42/best_model.pt \
-    --output ./out_solver_validation
+| operation | median time |
+|---|---:|
+| neural forward pass | 0.000859 s |
+| neural forward plus state transform | 0.001058 s |
+| in-house first-order solver step | 0.019441 s |
+| in-house second-order solver step | 0.021070 s |
+| SU2 `wassing_a`, single core | 146.887 s |
 
-# Task 3 — discretization sensitivity decomposition (Section 5.2)
-python discretization_sensitivity.py \
-    --processed_root ./data/processed \
-    --xfile mesh/NACA0012_400_200.x \
-    --nn_ckpt checkpoints/run_seed42/best_model.pt \
-    --output ./out_disc_sensitivity
-```
+These values are not combined into a cross-hardware speedup. The original
+aggregate data-generation time could not be independently reconstructed from
+the archived evidence, so this README does not repeat the earlier approximate
+“8 h” or “4 min/case” claims. Surrogate training took approximately 12 minutes
+per seed on the RTX 5090.
 
-The three outputs reproduce the headline numbers reported in the paper:
-3-seed RMSE (4.05 ± 0.34) × 10⁻³ on the four reference cases; 4-case
-FS-init/NN-only RMSE ratios in the 1.2–3.5× range; sensitivity
-decomposition showing limiter choice accounts for −7.7% of the
-in-distribution gap and reconstruction order for +86.9%.
+## Data and artifact availability
 
----
+Included in the revision repository:
 
-## Comparing against the paper
+- all public Python source and revision-analysis scripts;
+- deterministic sample plan and both mesh formats;
+- dependency-free finite-volume runtime kernel;
+- seed-42 checkpoint, configuration, evaluation summary, and training plot;
+- compact Pareto data and the frozen revision summary.
 
-The two JSON files under `paper_data/` are the exact data used to plot
-the paper's hybrid Pareto figures. Any reproduction of Stage 3 above
-should land within a few percent of these values; substantial
-divergence indicates either a different mesh, a different solver build,
-or a different random seed.
+Not included in Git:
 
-The included `checkpoints/run_seed42/eval_summary.json` reports the
-full evaluation of the bundled checkpoint across all four data splits
-(train, val_wassing, val_lhs, test_ood). The seed-42 anchor used in all
-per-case figures of the paper is the `val_wassing` row of this file:
-mean RMSE 3.83 × 10⁻³, max 5.76 × 10⁻³ (case d).
+- the approximately 250 MB full 134-field processed training/reference
+  archive;
+- raw SU2 volume/surface histories and large intermediate revision outputs;
+- seed-123 and seed-2024 binary checkpoints.
 
----
-
-## Hardware and timing
-
-All numbers in the paper are wall-clock-measured on a single
-NVIDIA RTX 5090 (32 GB VRAM) with CUDA 13.0 and PyTorch 2.8.0+cu128;
-the host has 128 cores and 754 GB RAM. SU2 batch generation was run
-with 32 parallel workers and the reported per-case cost is
-about 4 min single-core. A full reproduction from raw geometry to all
-paper figures takes about ten hours on this hardware, dominated by SU2
-data generation. Training, inference, and the three revision
-experiments together take about two hours.
-
----
+The manuscript’s Code and data availability statement distinguishes these
+categories rather than claiming that every binary artifact is present in the
+Git repository.
 
 ## Citation
 
 ```bibtex
-@article{nnfoil-hybrid-2026,
-  title  = {Targeted Out-of-Distribution Recovery in Transonic Airfoil
-            Surrogates via Neural-Initialized Finite-Volume Refinement},
-  author = {[fill in]},
+@article{liu2026nnfoilhybrid,
+  title   = {Targeted Out-of-Distribution Recovery in Transonic Airfoil
+             Surrogates via Neural-Initialized Finite-Volume Refinement},
+  author  = {Liu, Yanbing and Chen, Liping and Ding, Jianwan and
+             Shangguan, Duansen},
   journal = {Computers \& Fluids},
-  year   = {2026},
-  note   = {Submitted}
+  year    = {2026},
+  note    = {Revised manuscript, CAFD2600733}
 }
 ```
 
-The Wassing PINN baseline this work compares to:
+The non-commensurate PINN calibration is:
 
 ```bibtex
 @article{wassing2025pinn,
-  title  = {[Wassing et al. 2025 — fill in full citation]},
-  author = {Wassing, [...]},
-  year   = {2025}
+  author  = {Wassing, S. and Langer, S. and Bekemeyer, P.},
+  title   = {Physics-informed neural networks for inviscid transonic flows
+             around an airfoil},
+  journal = {Physics of Fluids},
+  volume  = {37},
+  number  = {8},
+  pages   = {086169},
+  year    = {2025},
+  doi     = {10.1063/5.0276518}
 }
 ```
 
----
+## Limitations
+
+- One airfoil, one selected coarse grid, and inviscid Euler flow.
+- SU2-relative errors are not physical-truth errors.
+- The heterogeneous in-house and SU2 solvers use different flux,
+  reconstruction, limiter, time-integration, and far-field treatments.
+- Post-hoc best `K` uses reference fields and is not an online stopping rule.
+- The 7/8 paired-grid result is an acceptance boundary, not evidence of grid
+  independence.
 
 ## License
 
-MIT for the code in this repository — see `LICENSE`. The vendored
-`vendor/v5_solver.py` is included under the same MIT terms as the rest
-of the repository.
-
-The SU2 mesh and configuration template under `mesh/` and
-`su2_template.cfg` are derived from public SU2 tutorial files and
-inherit those licenses; see https://github.com/su2code/SU2.
-
----
-
-## Known limitations and gotchas
-
-- **Single airfoil, single grid, inviscid Euler.** Quantitative
-  conclusions of the paper apply within these constraints. See the
-  Limitations section of the paper for what should not be extrapolated.
-- **All errors are SU2-relative**, not physics-relative. The trained
-  surrogate has learned the discretization signature of the SU2
-  reference, and the converged in-house solver carries an
-  ≈8.3 × 10⁻³ floor of solver-pairing bias. This is by design and is
-  the central object of study in Section 5.1 of the paper.
-- **Mesh files differ by format but should be physically identical.**
-  Both `mesh/NACA0012_su2.su2` and `mesh/NACA0012_400_200.x` describe
-  the same 400 × 200 O-grid around a NACA 0012. The KDTree matcher in
-  `postprocess_su2.py` re-establishes node correspondence; mesh
-  tolerance is asserted at 1 × 10⁻⁶ by default.
-- **Far-field treatment differs deliberately.** The in-house solver
-  uses simple Dirichlet far-field values; SU2 uses multi-dimensional
-  characteristic conditions. This is a deliberate part of the
-  discretization-mismatch study and is one of the three structural
-  axes whose contribution to the NN-FV gap is bounded in Section 5.2
-  via the discretization-sensitivity decomposition.
+The repository code is released under the MIT License. SU2 remains governed
+by its own upstream license.
