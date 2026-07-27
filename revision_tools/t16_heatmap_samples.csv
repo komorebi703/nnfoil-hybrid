@@ -1,0 +1,31 @@
+case_id,split,M_inf,alpha_deg,note
+t16_M0600_A000,test_ood,0.60,0.00,T16 regular grid; technical storage split only
+t16_M0600_A175,test_ood,0.60,1.75,T16 regular grid; technical storage split only
+t16_M0600_A350,test_ood,0.60,3.50,T16 regular grid; technical storage split only
+t16_M0600_A525,test_ood,0.60,5.25,T16 regular grid; technical storage split only
+t16_M0600_A700,test_ood,0.60,7.00,T16 regular grid; technical storage split only
+t16_M0650_A000,test_ood,0.65,0.00,T16 regular grid; technical storage split only
+t16_M0650_A175,test_ood,0.65,1.75,T16 regular grid; technical storage split only
+t16_M0650_A350,test_ood,0.65,3.50,T16 regular grid; technical storage split only
+t16_M0650_A525,test_ood,0.65,5.25,T16 near-box strip requested by R1-10
+t16_M0650_A700,test_ood,0.65,7.00,T16 regular grid; technical storage split only
+t16_M0700_A000,test_ood,0.70,0.00,T16 regular grid; technical storage split only
+t16_M0700_A175,test_ood,0.70,1.75,T16 regular grid; technical storage split only
+t16_M0700_A350,test_ood,0.70,3.50,T16 regular grid; technical storage split only
+t16_M0700_A525,test_ood,0.70,5.25,T16 near-box strip requested by R1-10
+t16_M0700_A700,test_ood,0.70,7.00,T16 regular grid; technical storage split only
+t16_M0750_A000,test_ood,0.75,0.00,T16 regular grid; technical storage split only
+t16_M0750_A175,test_ood,0.75,1.75,T16 regular grid; technical storage split only
+t16_M0750_A350,test_ood,0.75,3.50,T16 regular grid; technical storage split only
+t16_M0750_A525,test_ood,0.75,5.25,T16 near-box strip requested by R1-10
+t16_M0750_A700,test_ood,0.75,7.00,T16 regular grid; technical storage split only
+t16_M0800_A000,test_ood,0.80,0.00,T16 regular grid; technical storage split only
+t16_M0800_A175,test_ood,0.80,1.75,T16 regular grid; technical storage split only
+t16_M0800_A350,test_ood,0.80,3.50,T16 regular grid; technical storage split only
+t16_M0800_A525,test_ood,0.80,5.25,T16 near-box strip requested by R1-10
+t16_M0800_A700,test_ood,0.80,7.00,T16 regular grid; technical storage split only
+t16_M0850_A000,test_ood,0.85,0.00,T16 regular grid; technical storage split only
+t16_M0850_A175,test_ood,0.85,1.75,T16 regular grid; technical storage split only
+t16_M0850_A350,test_ood,0.85,3.50,T16 regular grid; technical storage split only
+t16_M0850_A525,test_ood,0.85,5.25,T16 regular grid; technical storage split only
+t16_M0850_A700,test_ood,0.85,7.00,T16 regular grid; technical storage split only

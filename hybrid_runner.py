@@ -54,7 +54,11 @@ from visualize import plot_prediction_vs_truth
 
 # solver imports — solver_core.py / solver_runner.py live in the same
 # directory as this file in the open-source release.
-from solver_runner import run_solver, make_freestream_init
+from solver_runner import (
+    apply_positivity_floors,
+    make_freestream_init,
+    run_solver,
+)
 from solver_core import compute_cell_geometry_torch
 
 
@@ -184,7 +188,8 @@ def cells_to_nodes(prim_cells: torch.Tensor) -> torch.Tensor:
 # ============================================================================
 
 def nn_to_solver_W(prim_nodes_nn: torch.Tensor, M_inf: float,
-                   gamma: float = 1.4) -> torch.Tensor:
+                   gamma: float = 1.4, positivity_floor: float = 1e-6,
+                   return_diagnostics: bool = False):
     """
     完整 pipeline：NN 输出 (Mn, Nn, 4) NN-nondim 节点级 primitives
     → 求解器初值 (Mc, Nc, 4) Solver-nondim cell 级 primitives
@@ -195,6 +200,11 @@ def nn_to_solver_W(prim_nodes_nn: torch.Tensor, M_inf: float,
     prim_nodes_solver = nn_nondim_to_solver(prim_nodes_nn, M_inf, gamma)
     # 节点 → cell
     W_cells = nodes_to_cells(prim_nodes_solver)
+    W_cells, floor_diagnostics = apply_positivity_floors(
+        W_cells, positivity_floor
+    )
+    if return_diagnostics:
+        return W_cells, floor_diagnostics
     return W_cells
 
 
